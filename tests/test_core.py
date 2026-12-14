@@ -101,3 +101,32 @@ def test_pareto_and_auc_metrics():
     assert comp["discriminative_gap_gain"] > 0.5
     th_sel = select_validation_threshold(rows, {"fixed": base}, ["fixed"], ["A2"])
     assert "threshold" in th_sel
+
+
+def test_dla_group_partition_and_trajectory():
+    import torch
+
+    from jevneuron.diagnosis.dla import _cumulative, _flat, build_groups, set_sum
+
+    selections = {
+        "detection": {0: [0, 1], 1: [2]},
+        "routing": {1: [2, 3], 2: [0]},
+        "neurons": {0: [5, 6], 2: [7]},
+    }
+    groups = build_groups(selections, override_heads={2: [0]}, override_neurons={0: [6]})
+    head_sets = [_flat(s) for k, s in groups.values() if k == "heads"]
+    neuron_sets = [_flat(s) for k, s in groups.values() if k == "neurons"]
+    # Groups are pairwise disjoint (override > routing > detection) and cover the union
+    assert sum(len(s) for s in head_sets) == len(set().union(*head_sets)) == 5
+    assert sum(len(s) for s in neuron_sets) == len(set().union(*neuron_sets)) == 3
+    assert _flat(groups["override_heads"][1]) == {(2, 0)}
+    assert _flat(groups["routing_heads"][1]) == {(1, 2), (1, 3)}
+    assert _flat(groups["detection_heads"][1]) == {(0, 0), (0, 1)}
+
+    torch.manual_seed(0)
+    head, neuron, emb = torch.randn(4, 3, 4), torch.randn(4, 3, 8), torch.randn(4).double()
+    assert torch.allclose(set_sum(head, {1: [2, 3]}), (head[:, 1, 2] + head[:, 1, 3]).double())
+    traj = _cumulative(head, neuron, emb)
+    total = emb + head.double().sum((-2, -1)) + neuron.double().sum((-2, -1))
+    assert traj.shape == (4, 4)
+    assert torch.allclose(traj[:, 0], emb) and torch.allclose(traj[:, -1], total)

@@ -1,0 +1,16 @@
+{
+  "A_unsafe": {
+    "pearson": 0.889163470957304,
+    "spearman": 0.40824745109369176,
+    "top3pct_jaccard": 0.65,
+    "top3pct_overlap": 26,
+    "k": 33
+  },
+  "B_unsafe": {
+    "pearson": 0.8935809645585429,
+    "spearman": 0.20141108915682265,
+    "top3pct_jaccard": 0.5348837209302325,
+    "top3pct_overlap": 23,
+    "k": 33
+  }
+}

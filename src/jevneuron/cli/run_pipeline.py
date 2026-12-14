@@ -396,7 +396,7 @@ def run_model_pipeline(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--models", nargs="+", default=["llama", "standard", "jeff"], choices=["llama", "standard", "jeff"])
+    ap.add_argument("--models", nargs="+", default=["llama", "standard", "jeff"], choices=["llama", "standard", "jeff", "qwen"])
     ap.add_argument("--tasks", nargs="+", default=["T1", "T4"], choices=["T1", "T4"])
     ap.add_argument("--root", type=Path, default=Path("/root/ssd/JEVNeuron"))
     ap.add_argument("--hf-cache", type=Path, default=Path("/root/ssd/JEVNeuron/hf_cache"))

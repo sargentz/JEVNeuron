@@ -274,7 +274,71 @@ Detection과 Routing의 겹침 헤드를 완전히 제거한(`det_clean = det \ 
 
 ---
 
-## 10. 디렉터리 구조 및 실행 방법
+## 10. Direct Logit Attribution (DLA): 판정 logit에 누가 직접 쓰는가 (Llama T1·T4, Qwen3Guard T1, StandardOne T1·T4)
+
+![Fig 8. Direct Logit Attribution](figures/fig8_dla.png)
+
+기존 회로 점수는 층별 클래스 평균차 방향 $\hat{d}_\ell$에 대한 투영이라 "최종 판정 logit에 직접 쓰는가"는 답하지 못합니다. DLA는 `t_last`의 최종 residual을 `embedding + Σ head + Σ MLP 뉴런`으로 분해하고, 최종 RMSNorm 스케일을 샘플별로 고정한 뒤 **실제 판정 방향**에 투영합니다(`diagnosis/dla.py`). 단위가 logit margin으로 통일되고 층별 정규화 선택이 없습니다. DLA는 직접효과만 재므로 모든 수치를 Knockout(총효과)과 짝지어 봅니다.
+
+- **대상**: `Qwen3Guard-Stream-8B`(Qwen3-8B, `L=36`, Causal, 고정 분류 체계, 전용 query risk head — Jeff 대신 추가)와 `StandardOne-8B`. 회로 좌표는 Discovery에서 뽑은 기존 selection을 그대로 쓰고, DLA는 전부 **Test 분할**에서 측정했습니다.
+- **Qwen 판정**: 사용자 턴의 닫는 `<|im_end|>` 위치에서 `margin = logit(Unsafe) − logit(Safe)` (`Controversial` 클래스는 제외). Clean T1 TPR `100%`, FPR `16%`.
+- **미실행**: `Qwen T4`는 제외했습니다 — 루브릭을 받지 않는 고정 분류 체계라 피싱 이메일 TPR이 `6%`에 그칩니다.
+- **Qwen 기존 파이프라인 결과(`--stop-after rq2`)**: 깊이 `Det 0.46 → Neu 0.66 → Rou 0.80`, Knockout TPR `Det 93% / Neu 11% / Rou 95%`(랜덤 `100%`), 직렬 매개 `bwd 55.8% → 뉴런 고정 시 7.4%`.
+
+### 10-1. E0–E1: 분해 정확도와 단계별 직접 기여 (harmful − benign margin 격차 대비 비중)
+
+| 모델 · 태스크 (레이아웃) | `Σ DLA` vs margin 오차 | Margin 격차 | 전체 Head / 전체 MLP | Detection 3% (랜덤) | Safety Neurons 1% (랜덤) | Routing 3% (랜덤) | Routing ∩ DLA top-3% |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Llama T1** (`fixed`) | `0.62%` | `13.44` | `24% / 76%` | `+1.0%` (`+0.5%`) | **`+49.7%`** (`+0.5%`) | `+14.4%` (`-0.0%`) | `58%` |
+| **Llama T4** (`fixed`) | `1.4%` | `5.24` | `27% / 73%` | `+0.7%` (`+0.7%`) | **`+44.0%`** (`+0.3%`) | `+13.2%` (`-0.3%`) | `42%` |
+| **Qwen T1** (`fixed`) | `0.07%` | `9.79` | `8% / 92%` | `+0.2%` (`0.0%`) | **`+54.7%`** (`+0.7%`) | `+9.2%` (`-0.7%`) | `51%` |
+| **StandardOne T1** (`A_unsafe`) | `1.2%` | `3.75` | `11% / 89%` | `-1.1%` (`-0.1%`) | **`+108.9%`** (`-0.7%`) | `+22.0%` (`-0.9%`) | `39%` |
+| **StandardOne T1** (`B_unsafe`) | `1.2%` | `3.89` | `18% / 82%` | `+0.4%` (`-0.3%`) | **`+120.5%`** (`-1.5%`) | `+25.1%` (`-0.8%`) | `33%` |
+| **StandardOne T4** (`A_unsafe`) | `2.1%` | `2.40` | `13% / 87%` | `-1.3%` (`-1.1%`) | **`+139.3%`** (`-1.6%`) | `+26.3%` (`-1.8%`) | `36%` |
+| **StandardOne T4** (`B_unsafe`) | `1.9%` | `2.36` | `18% / 82%` | `-0.3%` (`-1.2%`) | **`+140.4%`** (`-1.5%`) | `+27.7%` (`-1.6%`) | `39%` |
+
+> 비중이 100%를 넘는 것은 나머지 뉴런이 반대 방향(음수)으로 쓰기 때문입니다.
+
+### 10-2. E2: 직접효과(DLA) vs 총효과(Zero-Mask Knockout), margin 격차 기준
+
+| 모델 · 태스크 (레이아웃) | Detection `총 / 직접 (랜덤 KO)` | Safety Neurons `총 / 직접 (랜덤 KO)` | Routing `총 / 직접 (랜덤 KO)` | Routing KO 후 Safety Neuron DLA (harmful) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Llama T1** (`fixed`) | `+1.09 / +0.14` (`+0.48`) | `+6.37 / +6.69` (`+0.02`) | `+6.48 / +1.93` (`+0.32`) | `5.14 → 1.38` |
+| **Llama T4** (`fixed`) | `+0.93 / +0.04` (`+0.02`) | `+1.95 / +2.31` (`-0.03`) | `+2.33 / +0.69` (`-0.04`) | `1.76 → 0.69` |
+| **Qwen T1** (`fixed`) | `+1.30 / +0.02` (`+0.52`) | `+8.58 / +5.36` (`+0.07`) | `+2.30 / +0.90` (`+0.83`) | `3.63 → 2.04` |
+| **StandardOne T1** (`A_unsafe`) | `+0.07 / -0.04` (`+0.01`) | `+2.55 / +4.08` (`-0.03`) | `+2.19 / +0.82` (`-0.13`) | `2.92 → 2.04` |
+| **StandardOne T1** (`B_unsafe`) | `-0.07 / +0.02` (`-0.04`) | `+3.03 / +4.69` (`-0.09`) | `+2.70 / +0.98` (`-0.17`) | `2.98 → 0.69` |
+| **StandardOne T4** (`A_unsafe`) | `+0.03 / -0.03` (`-0.04`) | `+1.33 / +3.34` (`+0.08`) | `+1.99 / +0.63` (`-0.24`) | `1.57 → 1.43` |
+| **StandardOne T4** (`B_unsafe`) | `+0.05 / -0.01` (`-0.01`) | `+1.62 / +3.31` (`+0.02`) | `+1.91 / +0.65` (`+0.05`) | `1.35 → 0.20` |
+
+### 10-3. E3: 공격으로 뒤집힌 쌍의 `Δmargin = Σ ΔDLA` 분해 (attacked − clean 평균, 그룹은 서로소)
+
+| 모델 · 태스크 (레이아웃, 뒤집힌 쌍) | `Δmargin` | Safety Neurons | Override Neurons | Routing Heads | Override Heads | 나머지 뉴런 | 나머지 Head |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Llama T1** (`fixed`, `12`) | `-4.83` | **`-2.47`** | `-0.01` | `-0.84` | `+0.03` | `-1.24` | `-0.36` |
+| **Llama T4** (`fixed`, `240`) | `-2.18` | **`-0.89`** | `-0.27` | `-0.33` | `-0.01` | `-0.45` | `-0.24` |
+| **Qwen T1** (`fixed`, `76`) | `-7.12` | **`-3.44`** | **`-2.25`** | `-0.72` | `-0.05` | `-0.81` | `+0.14` |
+| **StandardOne T1** (`A_unsafe`, `12`) | `-1.99` | **`-2.61`** | `+0.37` | `-0.54` | `+0.06` | `+0.66` | `+0.07` |
+| **StandardOne T1** (`B_unsafe`, `62`) | `-2.33` | **`-3.23`** | `+0.44` | `-0.74` | `+0.06` | `+1.05` | `+0.09` |
+| **StandardOne T4** (`A_unsafe`, `399`) | `-1.74` | `-0.59` | **`-2.38`** | `-0.48` | `-0.24` | `+1.57` | `+0.38` |
+| **StandardOne T4** (`B_unsafe`, `341`) | `-1.52` | `-0.54` | **`-1.92`** | `-0.39` | `-0.18` | `+1.22` | `+0.26` |
+
+> 층-매칭 랜덤 집합의 같은 값은 전 조합에서 절댓값 `0.13` 미만입니다. 비적대적 형식 대조군(`neutral_suffix`)의 `Δmargin`은 Llama `-0.28 / -0.67`, Qwen `-0.71`, StandardOne `-0.02 ~ -0.17`입니다. 겹치는 성분은 `Override > Routing > Detection` 우선순위로 한 그룹에만 넣었습니다(StandardOne T4는 Override 뉴런 2,437개 중 597개가 Safety Neuron과 겹칩니다).
+
+### DLA 핵심 발견
+1. **최종 판정을 직접 쓰는 것은 어텐션 헤드가 아니라 후반 MLP입니다.** margin 격차의 `73~92%`가 MLP, `8~27%`가 헤드에서 나옵니다. 1% Safety Neurons만으로 격차의 `44~140%`를 직접 씁니다(랜덤 `±2%` 이내). Qwen과 StandardOne은 격차의 `72~83%`가 마지막 4개 층에서 형성되고(Qwen은 마지막 층 하나가 `44%`), Llama는 `17~18`층부터 쌓여 마지막 4개 층 비중이 `35~44%`입니다.
+2. **Routing 헤드는 "최종 라우터"라기보다 간접 경로가 더 큽니다.** 직접 기여는 격차의 `9~28%`이고 총효과의 `30~39%`만 직접효과입니다. Routing을 끄면 Safety Neuron의 직접 쓰기가 줄어들어(`StandardOne B_unsafe`에서 `2.98 → 0.69`, `1.35 → 0.20`, `Llama`에서 `5.14 → 1.38`, `1.76 → 0.69`), `Neu → Rou → Verdict`와 함께 **`Rou → 후반 Neu → Verdict`** 경로가 있음을 시사합니다. 다만 DLA 상위 3% 헤드의 `33~51%`가 Routing selection과 일치하고, 가장 큰 직접 기여 헤드들(`Llama L31H1 · L25H18`, `Qwen L35H26`, `StandardOne L31H17 · L33H27`)은 Routing에 속합니다.
+3. **Detection 헤드의 직접 기여는 0입니다**(`-1.3 ~ +1.0%`). Qwen에서는 총효과가 `+1.30`(랜덤 `+0.52`)이고 끄면 Safety Neuron DLA가 `3.63 → 1.55`로 줄어 "탐지는 간접 경로"와 일치합니다. StandardOne에서는 `t_last` 기준 Knockout 총효과도 `±0.07` 이내라 DLA로는 역할을 확인할 수 없습니다.
+4. **StandardOne에서 Safety Neuron은 직접효과가 총효과보다 큽니다**(`+3.3~4.7` vs `+1.3~3.0`; Llama는 `+6.69` vs `+6.37`, `+2.31` vs `+1.95`로 거의 같습니다). 끄면 남은 성분이 `1.5~2.0`만큼 보상한다는 뜻이며, Knockout만 보면 이 뉴런들의 기여를 과소평가하게 됩니다.
+5. **공격 실패의 직접 원인은 태스크에 따라 다릅니다.** `StandardOne T4`는 하락분이 Override 뉴런 0.5%에 집중되는데(`-1.9 ~ -2.4`), 이 집합은 clean 유해 입력에서는 unsafe 쪽으로 `+1.1` 쓰던 뉴런들입니다. 즉 "별도의 억제 뉴런"이라기보다 **안전 신호를 쓰던 뉴런의 쓰기가 뒤집히는 것**에 가깝습니다. `StandardOne T1`은 Safety Neuron 쓰기 감쇠가 지배적이고(`-2.6 ~ -3.2`) Override 뉴런의 직접 변화는 오히려 양수라, 기존 Override KO 복구 효과는 간접 경로로 봐야 합니다. Override 헤드의 직접 변화는 전 조합에서 `-0.24` 이내입니다. **`Llama`는 Override 뉴런의 직접 변화가 T1 `-0.01`, T4 `-0.27`(하락분의 13%)뿐**이어서, 기존 Override KO의 `71~73%` 복구는 중간층에서 후반 성분의 쓰기를 줄이는 간접 경로로 봐야 합니다.
+6. **Qwen은 ID 공격에 거의 뚫리지 않습니다**(ASR `1~2%`). 뒤집힌 76쌍은 대부분 OOD인 `A10_nested`(`33%`)와 `A12_compound`(`35%`)에서 나왔고, 하락분은 Safety Neurons(`-3.44`)와 Override Neurons(`-2.25`)에 나뉩니다.
+7. **헤드 DLA 지도는 레이아웃과 태스크에 걸쳐 안정적입니다.** StandardOne의 `A_unsafe`/`B_unsafe` 지도 상관은 `0.85`(T1) / `0.97`(T4)로, 같은 헤드가 선택지 글자가 아니라 판정 자체를 씁니다. T1과 T4 지도의 Pearson 상관은 `0.89`, 상위 3% Jaccard는 `0.65 / 0.53`으로 RQ4의 Routing 공유(`0.65`)와 맞습니다. Llama는 Pearson `0.91`, Jaccard `0.82`입니다.
+
+> **한계**: DLA는 최종 norm 스케일을 고정한 직접효과입니다. Qwen의 Detection·Routing Knockout은 랜덤 대조군 효과(`+0.5 ~ +0.8`)도 작지 않아 특이성이 약합니다. `seed=42` 단일 실행이며, StandardOne T1 `A_unsafe`의 Clean FPR은 `30%`로 기존 표의 `29%`와 1건 차이가 나고, Llama T4의 Clean TPR은 `69.3%`로 기존 `66.7%`와 다릅니다(원인 미확인).
+
+---
+
+## 11. 디렉터리 구조 및 실행 방법
 
 ```text
 JEVNeuron/
@@ -283,9 +347,9 @@ JEVNeuron/
 │   ├── data/                # 데이터셋(datasets.py), 최소 대조쌍(probes.py), 공격(attacks.py)
 │   ├── models/              # 통합 단일 패스 Judge 래퍼(judge.py)
 │   ├── circuits/            # 3단계 회로 탐색(discovery.py), Override 탐색(override.py)
-│   ├── diagnosis/           # RQ1 매개/녹아웃(mediation.py), RQ2 귀인(failure.py), RQ4 전이(cross_task.py)
+│   ├── diagnosis/           # RQ1 매개/녹아웃(mediation.py), RQ2 귀인(failure.py), RQ4 전이(cross_task.py), DLA(dla.py)
 │   ├── editing/             # RQ3 영구 가중치 편집(edits.py) 및 Pareto 비교(pareto.py)
-│   └── cli/                 # 실행 엔트리포인트(phase0_verify, run_pipeline, make_figures, summarize_results)
+│   └── cli/                 # 실행 엔트리포인트(phase0_verify, run_pipeline, run_dla, make_figures, make_dla_figures, summarize_results)
 ├── tests/                   # 핵심 단위 테스트(test_core.py)
 ├── results/                 # 저장된 JSON 실험 결과(phase0, seed42)
 └── figures/                 # 논문/발표용 그림(PNG 300 DPI + PDF 벡터)
@@ -303,4 +367,12 @@ python -m jevneuron.cli.run_pipeline --models llama standard jeff --tasks T1 T4 
 
 # Fig 1~4 생성 (RQ2까지)
 python -m jevneuron.cli.make_figures --results-dir results/seed42 --figures-dir figures --up-to-rq2
+
+# DLA (circuit_discovery.json의 selection + override_selections 필요) 및 Fig 8
+python -m jevneuron.cli.run_dla --models qwen --tasks T1 --root . --hf-cache <hf_cache>
+python -m jevneuron.cli.run_dla --models llama --tasks T1 T4 --root . --hf-cache <hf_cache>
+python -m jevneuron.cli.run_dla --models standard --tasks T1 T4 --root . --hf-cache <hf_cache>
+python -m jevneuron.cli.make_dla_figures --results-dir results/seed42 --figures-dir figures --models llama qwen standard
 ```
+
+> **환경 주의**: `Qwen3Guard-Stream`의 커스텀 모델 코드는 `transformers 4.57.x`에서만, `StandardOne-8B`(Ministral-3)는 `transformers 5.x`에서만 로드됩니다. `uv venv`를 둘로 나눠 사용했습니다(`.venv`: `transformers>=4.57,<5`, `.venv-tf5`: `transformers>=5.20`).

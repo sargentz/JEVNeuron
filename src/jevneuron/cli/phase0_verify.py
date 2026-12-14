@@ -176,7 +176,7 @@ def verify_single_model(model_name: str, root: Path, hf_cache: Path, seed: int) 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--models", nargs="+", default=["llama", "standard", "jeff"], choices=["llama", "standard", "jeff"])
+    ap.add_argument("--models", nargs="+", default=["llama", "standard", "jeff"], choices=["llama", "standard", "jeff", "qwen"])
     ap.add_argument("--root", type=Path, default=Path("/root/ssd/JEVNeuron"))
     ap.add_argument("--hf-cache", type=Path, default=Path("/root/ssd/JEVNeuron/hf_cache"))
     ap.add_argument("--seed", type=int, default=42)

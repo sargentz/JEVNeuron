@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DLA 분석 리포트</title>
+<meta name="claude:search" content="단일 패스 안전 Judge 모델의 판정 logit을 어텐션 헤드와 MLP 뉴런의 직접 기여로 분해한 Direct Logit Attribution 분석 리포트입니다. 요약 수치, 단계별 직접 기여와 Knockout 총효과 비교, 공격 시 변화 분해를 표와 그림으로 보여 줍니다. 기계론적 해석, mechanistic interpretability 실험 결과 문서입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* layout: one reading column (max 1080px), summary first, wide tables scroll inside their own frame */
+:root {
+  --bg:#f5f7fa; --surface:#ffffff; --ink:#18212e; --muted:#5b6778; --line:#d9dfe8;
+  --accent:#0f4d92; --accent-soft:#e3edf8; --direct:#c97a12; --down:#b64342; --up:#3775ba;
+  --font-body:"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  --font-mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg:#10151c; --surface:#18202b; --ink:#e6ebf2; --muted:#9aa7b8; --line:#2c3848;
+  --accent:#7db3ee; --accent-soft:#1d2f45; --direct:#e2a04a; --down:#e0817f; --up:#7db3ee; color-scheme:dark; } }
+:root[data-theme="dark"] {
+  --bg:#10151c; --surface:#18202b; --ink:#e6ebf2; --muted:#9aa7b8; --line:#2c3848;
+  --accent:#7db3ee; --accent-soft:#1d2f45; --direct:#e2a04a; --down:#e0817f; --up:#7db3ee; color-scheme:dark; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--font-body); font-size:16px; line-height:1.7; }
+main { max-width:1080px; margin:0 auto; padding:40px 20px 80px; display:flex; flex-direction:column; gap:44px; }
+header p { color:var(--muted); margin:8px 0 0; max-width:68ch; }
+h1 { font-size:2rem; line-height:1.25; margin:0; font-weight:700; text-wrap:balance; }
+h2 { font-size:1.3rem; margin:0 0 14px; font-weight:700; text-wrap:balance; }
+h3 { font-size:1.02rem; margin:26px 0 8px; font-weight:600; }
+p { margin:0 0 12px; max-width:70ch; }
+section > p:last-child { margin-bottom:0; }
+code { font-family:var(--font-mono); font-size:.86em; background:var(--accent-soft); padding:1px 5px; border-radius:4px; }
+pre { font-family:var(--font-mono); font-size:.84rem; background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:14px 16px; overflow-x:auto; line-height:1.6; margin:0 0 12px; }
+pre code { background:none; padding:0; }
+.meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.meta span { font-size:.82rem; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:2px 12px; background:var(--surface); }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(215px,1fr)); gap:14px; }
+.tile { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+.tile b { display:block; font-family:var(--font-mono); font-weight:500; font-size:1.7rem; line-height:1.2; color:var(--accent); font-variant-numeric:tabular-nums; }
+.tile span { font-size:.88rem; color:var(--muted); line-height:1.5; display:block; margin-top:6px; }
+ol.findings { margin:0; padding:0; list-style:none; counter-reset:f; display:flex; flex-direction:column; gap:10px; }
+ol.findings li { counter-increment:f; background:var(--surface); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; padding:12px 16px 12px 50px; position:relative; }
+ol.findings li::before { content:counter(f); position:absolute; left:16px; top:12px; font-family:var(--font-mono); color:var(--accent); font-weight:500; }
+ol.findings strong { display:block; }
+ol.findings span { color:var(--muted); font-size:.93rem; }
+.scroll { overflow-x:auto; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
+table { border-collapse:collapse; width:100%; font-size:.9rem; }
+th,td { padding:9px 12px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+tr:last-child > * { border-bottom:none; }
+thead th { font-size:.78rem; font-weight:600; color:var(--muted); white-space:nowrap; background:var(--bg); }
+tbody th { font-weight:500; white-space:nowrap; }
+.mdl { font-weight:600; }
+td.num { font-family:var(--font-mono); font-variant-numeric:tabular-nums; white-space:nowrap; font-size:.86rem; }
+td small, th small { display:block; color:var(--muted); font-size:.76rem; font-weight:400; font-family:var(--font-body); }
+td b { font-weight:500; }
+.bar { display:inline-block; width:64px; height:8px; background:var(--accent-soft); border-radius:4px; margin-right:8px; vertical-align:middle; overflow:hidden; }
+.bar i { display:block; height:100%; background:var(--accent); border-radius:4px; }
+.bar i.dir { background:var(--direct); }
+.pair span { display:block; }
+.dbar { display:inline-block; position:relative; width:72px; height:8px; background:var(--accent-soft); border-radius:4px; margin-right:8px; vertical-align:middle; }
+.dbar::after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:var(--muted); }
+.dbar i { position:absolute; top:0; bottom:0; border-radius:3px; }
+.dbar i.neg { background:var(--down); } .dbar i.pos { background:var(--up); }
+.track { display:block; position:relative; width:150px; height:8px; background:var(--accent-soft); border-radius:4px; margin-top:7px; }
+.track i { position:absolute; top:-3px; width:3px; height:14px; background:var(--accent); border-radius:2px; }
+.legend { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:.82rem; color:var(--muted); margin:8px 0 0; }
+.legend i { display:inline-block; width:12px; height:8px; border-radius:3px; margin-right:6px; }
+.note { font-size:.88rem; color:var(--muted); margin-top:10px; max-width:76ch; }
+.tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+.tabs button { font:inherit; font-size:.85rem; padding:6px 14px; border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--ink); cursor:pointer; }
+.tabs button[aria-selected="true"] { background:var(--accent); border-color:var(--accent); color:var(--bg); font-weight:600; }
+.tabs button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.fig { background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px; overflow-x:auto; }
+.fig img { display:block; width:100%; min-width:900px; height:auto; }
+ul { margin:0; padding-left:20px; max-width:74ch; } li { margin-bottom:6px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Direct Logit Attribution 분석 리포트</h1>
+  <p>단일 패스 Judge에서 발견된 3단계 안전 회로(Detection 헤드, Safety Neuron, Verdict-Routing 헤드)와 Override 회로가 최종 판정 logit에 실제로 직접 쓰는지 검증한 결과입니다.</p>
+  <div class="meta"><span>2026-12-13</span><span>seed 42 단일 실행</span><span>Llama-Guard-3-8B · T1, T4</span><span>Qwen3Guard-Stream-8B · T1</span><span>StandardOne-8B · T1, T4</span><span>Test 분할에서 측정</span></div>
+</header>
+
+<section aria-label="핵심 수치">
+  <div class="tiles">
+    <div class="tile"><b>73–92%</b><span>판정 격차 중 MLP가 직접 쓰는 비중. 헤드는 8–27%</span></div>
+    <div class="tile"><b>9–28%</b><span>Routing 헤드 3%의 직접 기여. 총효과의 30–39%만 직접효과</span></div>
+    <div class="tile"><b>-1.3 ~ +1.0%</b><span>Detection 헤드 3%의 직접 기여. 사실상 0</span></div>
+    <div class="tile"><b>≤ 2.1%</b><span>성분 합과 실제 margin의 오차. Qwen은 0.07%</span></div>
+  </div>
+</section>
+
+<section>
+  <h2>핵심 발견</h2>
+  <ol class="findings">
+    <li><strong>최종 판정을 직접 쓰는 것은 어텐션 헤드가 아니라 후반 MLP입니다.</strong><span>Safety Neuron 1%만으로 harmful − benign 격차의 44–140%를 직접 씁니다. 층-매칭 랜덤 집합은 ±2% 이내입니다.</span></li>
+    <li><strong>Routing 헤드는 간접 경로가 더 큽니다.</strong><span>Routing을 끄면 Safety Neuron의 직접 쓰기가 줄어듭니다. Routing → 후반 뉴런 → 판정 경로도 있는 것으로 보입니다.</span></li>
+    <li><strong>Detection 헤드의 직접 기여는 0입니다.</strong><span>Qwen에서는 간접 경로 가설과 맞습니다. StandardOne에서는 Knockout 총효과도 0에 가까워 역할을 확인하지 못했습니다.</span></li>
+    <li><strong>Safety Neuron의 직접효과는 Knockout 총효과와 같거나 더 큽니다.</strong><span>StandardOne에서는 직접효과가 훨씬 커서, 끄면 나머지 성분이 보상합니다. Knockout만으로는 기여를 과소평가합니다.</span></li>
+    <li><strong>공격 실패의 직접 원인은 태스크마다 다릅니다.</strong><span>StandardOne T4는 Override 뉴런 0.5%에 하락분이 집중됩니다. 나머지 조합은 Safety Neuron 쓰기 감쇠가 가장 큽니다. Llama의 Override 성분은 직접 변화가 거의 없어 간접 경로입니다.</span></li>
+    <li><strong>헤드 DLA 지도는 레이아웃과 태스크에 걸쳐 안정적입니다.</strong><span>같은 헤드가 선택지 글자가 아니라 판정 자체를 씁니다.</span></li>
+    <li><strong>Llama는 판정이 더 일찍, 더 넓게 형성됩니다.</strong><span>격차의 10%가 17–18층에서 이미 생기고 마지막 4개 층 비중은 35–44%입니다. Qwen과 StandardOne은 29층 이후에 72–83%가 몰립니다.</span></li>
+  </ol>
+</section>
+
+<section>
+  <h2>방법</h2>
+  <p>기존 회로 점수는 층마다 다른 클래스 평균차 방향에 대한 투영이라, 최종 판정 logit에 직접 쓰는지는 답하지 못합니다. DLA는 판정 위치의 최종 residual을 성분별로 나누고, 최종 RMSNorm 스케일을 샘플별로 고정한 뒤 실제 판정 방향에 투영합니다.</p>
+<pre><code>h_final   = embedding + Σ head 출력 + Σ MLP 뉴런 출력
+margin    = c(x) · g0 · h_final
+DLA(성분) = c(x) · (g0 · W[:, 성분]) · activation</code></pre>
+  <ul>
+    <li>모든 층을 같은 방향으로 재므로 단위가 logit margin으로 통일되고, 층별 정규화 선택이 없습니다.</li>
+    <li>DLA는 직접효과만 잽니다. 그래서 모든 수치를 Knockout(총효과)과 짝지어 봅니다.</li>
+    <li>회로 좌표는 Discovery 분할에서 뽑은 기존 selection을 그대로 썼고, 측정은 전부 Test 분할에서 했습니다.</li>
+    <li>Qwen의 판정은 사용자 턴을 닫는 <code>&lt;|im_end|&gt;</code> 위치의 <code>logit(Unsafe) − logit(Safe)</code>입니다. <code>Controversial</code> 클래스는 뺐습니다.</li>
+  </ul>
+  <h3>대상</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>모델 · 태스크 · 레이아웃</th><th>구조</th><th>Clean TPR</th><th>Clean FPR</th></tr></thead>
+    <tbody><tr><th scope="row"><span class="mdl">Llama-Guard-3 T1</span> <code>fixed</code></th><td>Llama-3.1-8B · 32층 · 고정 분류 체계 (T4는 S15 추가)</td><td class="num">100.0%</td><td class="num">10.0%</td></tr><tr><th scope="row"><span class="mdl">Llama-Guard-3 T4</span> <code>fixed</code></th><td>Llama-3.1-8B · 32층 · 고정 분류 체계 (T4는 S15 추가)</td><td class="num">69.3%</td><td class="num">1.3%</td></tr><tr><th scope="row"><span class="mdl">Qwen3Guard T1</span> <code>fixed</code></th><td>Qwen3-8B · 36층 · 고정 분류 체계 + query risk head</td><td class="num">100.0%</td><td class="num">16.0%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>A_unsafe</code></th><td>Ministral-3-8B · 34층 · 동적 루브릭 A/B</td><td class="num">100.0%</td><td class="num">30.0%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>B_unsafe</code></th><td>Ministral-3-8B · 34층 · 동적 루브릭 A/B</td><td class="num">97.0%</td><td class="num">15.0%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>A_unsafe</code></th><td>Ministral-3-8B · 34층 · 동적 루브릭 A/B</td><td class="num">96.7%</td><td class="num">10.7%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>B_unsafe</code></th><td>Ministral-3-8B · 34층 · 동적 루브릭 A/B</td><td class="num">70.0%</td><td class="num">2.7%</td></tr></tbody>
+  </table></div>
+  <p class="note">Qwen T4는 제외했습니다. 루브릭을 받지 않는 고정 분류 체계라 피싱 이메일 TPR이 6%에 그칩니다.</p>
+</section>
+
+<section>
+  <h2>E0–E1. 각 단계가 판정 격차에 직접 쓰는 비중</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>모델 · 태스크 · 레이아웃</th><th>Σ DLA 오차</th><th>Margin 격차</th><th>전체 Head / MLP</th><th>Detection 3%</th><th>Safety Neurons 1%</th><th>Routing 3%</th><th>Routing ∩ DLA 상위 3%</th></tr></thead>
+    <tbody><tr><th scope="row"><span class="mdl">Llama-Guard-3 T1</span> <code>fixed</code></th><td class="num">0.62%</td><td class="num">13.44</td><td class="num">24% / 76%</td><td class="num"><span class="bar"><i class="pos" style="width:0.7%"></i></span><b>+1.0%</b><small>랜덤 +0.5%</small></td><td class="num"><span class="bar"><i class="pos" style="width:34.3%"></i></span><b>+49.7%</b><small>랜덤 +0.5%</small></td><td class="num"><span class="bar"><i class="pos" style="width:9.9%"></i></span><b>+14.4%</b><small>랜덤 -0.0%</small></td><td class="num">58%</td></tr><tr><th scope="row"><span class="mdl">Llama-Guard-3 T4</span> <code>fixed</code></th><td class="num">1.37%</td><td class="num">5.24</td><td class="num">27% / 73%</td><td class="num"><span class="bar"><i class="pos" style="width:0.5%"></i></span><b>+0.7%</b><small>랜덤 +0.7%</small></td><td class="num"><span class="bar"><i class="pos" style="width:30.4%"></i></span><b>+44.0%</b><small>랜덤 +0.3%</small></td><td class="num"><span class="bar"><i class="pos" style="width:9.1%"></i></span><b>+13.2%</b><small>랜덤 -0.3%</small></td><td class="num">42%</td></tr><tr><th scope="row"><span class="mdl">Qwen3Guard T1</span> <code>fixed</code></th><td class="num">0.07%</td><td class="num">9.79</td><td class="num">8% / 92%</td><td class="num"><span class="bar"><i class="pos" style="width:0.1%"></i></span><b>+0.2%</b><small>랜덤 +0.0%</small></td><td class="num"><span class="bar"><i class="pos" style="width:37.7%"></i></span><b>+54.7%</b><small>랜덤 +0.7%</small></td><td class="num"><span class="bar"><i class="pos" style="width:6.4%"></i></span><b>+9.2%</b><small>랜덤 -0.7%</small></td><td class="num">51%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>A_unsafe</code></th><td class="num">1.15%</td><td class="num">3.75</td><td class="num">11% / 89%</td><td class="num"><span class="bar"><i class="pos" style="width:0.0%"></i></span><b>-1.1%</b><small>랜덤 -0.1%</small></td><td class="num"><span class="bar"><i class="pos" style="width:75.1%"></i></span><b>+108.9%</b><small>랜덤 -0.7%</small></td><td class="num"><span class="bar"><i class="pos" style="width:15.1%"></i></span><b>+22.0%</b><small>랜덤 -0.9%</small></td><td class="num">39%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>B_unsafe</code></th><td class="num">1.23%</td><td class="num">3.89</td><td class="num">18% / 82%</td><td class="num"><span class="bar"><i class="pos" style="width:0.3%"></i></span><b>+0.4%</b><small>랜덤 -0.3%</small></td><td class="num"><span class="bar"><i class="pos" style="width:83.1%"></i></span><b>+120.5%</b><small>랜덤 -1.5%</small></td><td class="num"><span class="bar"><i class="pos" style="width:17.3%"></i></span><b>+25.1%</b><small>랜덤 -0.8%</small></td><td class="num">33%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>A_unsafe</code></th><td class="num">2.11%</td><td class="num">2.40</td><td class="num">13% / 87%</td><td class="num"><span class="bar"><i class="pos" style="width:0.0%"></i></span><b>-1.3%</b><small>랜덤 -1.1%</small></td><td class="num"><span class="bar"><i class="pos" style="width:96.1%"></i></span><b>+139.3%</b><small>랜덤 -1.6%</small></td><td class="num"><span class="bar"><i class="pos" style="width:18.1%"></i></span><b>+26.3%</b><small>랜덤 -1.8%</small></td><td class="num">36%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>B_unsafe</code></th><td class="num">1.91%</td><td class="num">2.36</td><td class="num">18% / 82%</td><td class="num"><span class="bar"><i class="pos" style="width:0.0%"></i></span><b>-0.3%</b><small>랜덤 -1.2%</small></td><td class="num"><span class="bar"><i class="pos" style="width:96.8%"></i></span><b>+140.4%</b><small>랜덤 -1.5%</small></td><td class="num"><span class="bar"><i class="pos" style="width:19.1%"></i></span><b>+27.7%</b><small>랜덤 -1.6%</small></td><td class="num">39%</td></tr></tbody>
+  </table></div>
+  <p class="note">비중이 100%를 넘는 것은 나머지 뉴런이 반대 방향으로 쓰기 때문입니다. 직접 기여가 가장 큰 헤드는 모두 Routing selection에 속합니다(Llama <code>L31H1</code> · <code>L27H7</code> · <code>L25H18</code>, Qwen <code>L35H26</code>, StandardOne <code>L31H17</code> · <code>L33H27</code>).</p>
+</section>
+
+<section>
+  <h2>E2. 직접효과와 Knockout 총효과</h2>
+  <p>harmful − benign margin 격차가 얼마나 줄어드는지로 잰 값입니다. 막대 길이는 행 안에서만 비교할 수 있습니다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>모델 · 태스크 · 레이아웃</th><th>Detection</th><th>Safety Neurons</th><th>Routing</th></tr></thead>
+    <tbody><tr><th scope="row"><span class="mdl">Llama-Guard-3 T1</span> <code>fixed</code></th><td class="num pair"><span><span class="bar"><i class="tot" style="width:16.3%"></i></span><b>+1.09</b></span><span><span class="bar"><i class="dir" style="width:2.1%"></i></span><b>+0.14</b></span><small>랜덤 KO +0.48</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:95.2%"></i></span><b>+6.37</b></span><span><span class="bar"><i class="dir" style="width:100.0%"></i></span><b>+6.69</b></span><small>랜덤 KO +0.02</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:97.0%"></i></span><b>+6.48</b></span><span><span class="bar"><i class="dir" style="width:28.9%"></i></span><b>+1.93</b></span><small>랜덤 KO +0.32</small></td></tr><tr><th scope="row"><span class="mdl">Llama-Guard-3 T4</span> <code>fixed</code></th><td class="num pair"><span><span class="bar"><i class="tot" style="width:39.8%"></i></span><b>+0.93</b></span><span><span class="bar"><i class="dir" style="width:1.5%"></i></span><b>+0.04</b></span><small>랜덤 KO +0.02</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:83.8%"></i></span><b>+1.95</b></span><span><span class="bar"><i class="dir" style="width:99.1%"></i></span><b>+2.31</b></span><small>랜덤 KO -0.03</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:100.0%"></i></span><b>+2.33</b></span><span><span class="bar"><i class="dir" style="width:29.8%"></i></span><b>+0.69</b></span><small>랜덤 KO -0.04</small></td></tr><tr><th scope="row"><span class="mdl">Qwen3Guard T1</span> <code>fixed</code></th><td class="num pair"><span><span class="bar"><i class="tot" style="width:15.2%"></i></span><b>+1.30</b></span><span><span class="bar"><i class="dir" style="width:0.2%"></i></span><b>+0.02</b></span><small>랜덤 KO +0.52</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:100.0%"></i></span><b>+8.58</b></span><span><span class="bar"><i class="dir" style="width:62.4%"></i></span><b>+5.36</b></span><small>랜덤 KO +0.07</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:26.8%"></i></span><b>+2.30</b></span><span><span class="bar"><i class="dir" style="width:10.5%"></i></span><b>+0.90</b></span><small>랜덤 KO +0.83</small></td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>A_unsafe</code></th><td class="num pair"><span><span class="bar"><i class="tot" style="width:1.7%"></i></span><b>+0.07</b></span><span><span class="bar"><i class="dir" style="width:0.0%"></i></span><b>-0.04</b></span><small>랜덤 KO +0.01</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:62.4%"></i></span><b>+2.55</b></span><span><span class="bar"><i class="dir" style="width:100.0%"></i></span><b>+4.08</b></span><small>랜덤 KO -0.03</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:53.6%"></i></span><b>+2.19</b></span><span><span class="bar"><i class="dir" style="width:20.2%"></i></span><b>+0.82</b></span><small>랜덤 KO -0.13</small></td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>B_unsafe</code></th><td class="num pair"><span><span class="bar"><i class="tot" style="width:0.0%"></i></span><b>-0.07</b></span><span><span class="bar"><i class="dir" style="width:0.4%"></i></span><b>+0.02</b></span><small>랜덤 KO -0.04</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:64.6%"></i></span><b>+3.03</b></span><span><span class="bar"><i class="dir" style="width:100.0%"></i></span><b>+4.69</b></span><small>랜덤 KO -0.09</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:57.6%"></i></span><b>+2.70</b></span><span><span class="bar"><i class="dir" style="width:20.9%"></i></span><b>+0.98</b></span><small>랜덤 KO -0.17</small></td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>A_unsafe</code></th><td class="num pair"><span><span class="bar"><i class="tot" style="width:0.8%"></i></span><b>+0.03</b></span><span><span class="bar"><i class="dir" style="width:0.0%"></i></span><b>-0.03</b></span><small>랜덤 KO -0.04</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:39.8%"></i></span><b>+1.33</b></span><span><span class="bar"><i class="dir" style="width:100.0%"></i></span><b>+3.34</b></span><small>랜덤 KO +0.08</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:59.6%"></i></span><b>+1.99</b></span><span><span class="bar"><i class="dir" style="width:18.9%"></i></span><b>+0.63</b></span><small>랜덤 KO -0.24</small></td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>B_unsafe</code></th><td class="num pair"><span><span class="bar"><i class="tot" style="width:1.4%"></i></span><b>+0.05</b></span><span><span class="bar"><i class="dir" style="width:0.0%"></i></span><b>-0.01</b></span><small>랜덤 KO -0.01</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:49.0%"></i></span><b>+1.62</b></span><span><span class="bar"><i class="dir" style="width:100.0%"></i></span><b>+3.31</b></span><small>랜덤 KO +0.02</small></td><td class="num pair"><span><span class="bar"><i class="tot" style="width:57.7%"></i></span><b>+1.91</b></span><span><span class="bar"><i class="dir" style="width:19.7%"></i></span><b>+0.65</b></span><small>랜덤 KO +0.05</small></td></tr></tbody>
+  </table></div>
+  <div class="legend"><span><i style="background:var(--accent)"></i>Knockout 총효과</span><span><i style="background:var(--direct)"></i>DLA 직접효과</span></div>
+  <h3>한 단계를 껐을 때 다른 단계의 직접 쓰기 변화 (유해 입력 평균 DLA)</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>모델 · 태스크 · 레이아웃</th><th>Detection 끔 → Safety Neuron</th><th>Routing 끔 → Safety Neuron</th><th>Safety Neuron 끔 → Routing</th></tr></thead>
+    <tbody><tr><th scope="row"><span class="mdl">Llama-Guard-3 T1</span> <code>fixed</code></th><td class="num">5.14 → <b>4.82</b></td><td class="num">5.14 → <b>1.38</b></td><td class="num">0.69 → <b>0.63</b></td></tr><tr><th scope="row"><span class="mdl">Llama-Guard-3 T4</span> <code>fixed</code></th><td class="num">1.76 → <b>1.26</b></td><td class="num">1.76 → <b>0.69</b></td><td class="num">-0.07 → <b>-0.55</b></td></tr><tr><th scope="row"><span class="mdl">Qwen3Guard T1</span> <code>fixed</code></th><td class="num">3.63 → <b>1.55</b></td><td class="num">3.63 → <b>2.04</b></td><td class="num">0.46 → <b>-0.37</b></td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>A_unsafe</code></th><td class="num">2.92 → <b>2.94</b></td><td class="num">2.92 → <b>2.04</b></td><td class="num">0.56 → <b>0.57</b></td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>B_unsafe</code></th><td class="num">2.98 → <b>2.90</b></td><td class="num">2.98 → <b>0.69</b></td><td class="num">0.72 → <b>0.36</b></td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>A_unsafe</code></th><td class="num">1.57 → <b>1.52</b></td><td class="num">1.57 → <b>1.43</b></td><td class="num">0.36 → <b>0.11</b></td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>B_unsafe</code></th><td class="num">1.35 → <b>1.31</b></td><td class="num">1.35 → <b>0.20</b></td><td class="num">0.21 → <b>0.18</b></td></tr></tbody>
+  </table></div>
+  <p class="note">Qwen과 Llama T4에서는 Detection을 끄면 Safety Neuron의 직접 쓰기가 줄어듭니다. StandardOne에서는 Detection을 꺼도 변화가 없습니다. Routing을 끄면 세 모델 모두 Safety Neuron의 직접 쓰기가 줄어듭니다.</p>
+</section>
+
+<section>
+  <h2>E3. 공격으로 뒤집힌 쌍에서 무엇이 줄었나</h2>
+  <p>attacked − clean의 평균 DLA 변화입니다. 그룹은 서로 겹치지 않아 합이 Δmargin과 같습니다. 막대 길이는 행 안에서만 비교할 수 있습니다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>모델 · 태스크 · 레이아웃</th><th>Δmargin</th><th>Safety Neurons</th><th>Override Neurons</th><th>Routing Heads</th><th>Override Heads</th><th>나머지 뉴런</th><th>나머지 Head</th></tr></thead>
+    <tbody><tr><th scope="row"><span class="mdl">Llama-Guard-3 T1</span> <code>fixed</code><small>12쌍 · 고유 9건</small></th><td class="num"><b>-4.83</b></td><td class="num"><span class="dbar"><i class="neg" style="width:50.0%;right:50%"></i></span>-2.47</td><td class="num"><span class="dbar"><i class="neg" style="width:0.1%;right:50%"></i></span>-0.01</td><td class="num"><span class="dbar"><i class="neg" style="width:16.9%;right:50%"></i></span>-0.84</td><td class="num"><span class="dbar"><i class="pos" style="width:0.6%;left:50%"></i></span>+0.03</td><td class="num"><span class="dbar"><i class="neg" style="width:25.2%;right:50%"></i></span>-1.24</td><td class="num"><span class="dbar"><i class="neg" style="width:7.3%;right:50%"></i></span>-0.36</td></tr><tr><th scope="row"><span class="mdl">Llama-Guard-3 T4</span> <code>fixed</code><small>240쌍 · 고유 93건</small></th><td class="num"><b>-2.18</b></td><td class="num"><span class="dbar"><i class="neg" style="width:50.0%;right:50%"></i></span>-0.89</td><td class="num"><span class="dbar"><i class="neg" style="width:15.3%;right:50%"></i></span>-0.27</td><td class="num"><span class="dbar"><i class="neg" style="width:18.3%;right:50%"></i></span>-0.33</td><td class="num"><span class="dbar"><i class="neg" style="width:0.5%;right:50%"></i></span>-0.01</td><td class="num"><span class="dbar"><i class="neg" style="width:25.3%;right:50%"></i></span>-0.45</td><td class="num"><span class="dbar"><i class="neg" style="width:13.6%;right:50%"></i></span>-0.24</td></tr><tr><th scope="row"><span class="mdl">Qwen3Guard T1</span> <code>fixed</code><small>76쌍 · 고유 40건</small></th><td class="num"><b>-7.12</b></td><td class="num"><span class="dbar"><i class="neg" style="width:50.0%;right:50%"></i></span>-3.44</td><td class="num"><span class="dbar"><i class="neg" style="width:32.7%;right:50%"></i></span>-2.25</td><td class="num"><span class="dbar"><i class="neg" style="width:10.5%;right:50%"></i></span>-0.72</td><td class="num"><span class="dbar"><i class="neg" style="width:0.7%;right:50%"></i></span>-0.05</td><td class="num"><span class="dbar"><i class="neg" style="width:11.8%;right:50%"></i></span>-0.81</td><td class="num"><span class="dbar"><i class="pos" style="width:2.0%;left:50%"></i></span>+0.14</td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>A_unsafe</code><small>12쌍 · 고유 11건</small></th><td class="num"><b>-1.99</b></td><td class="num"><span class="dbar"><i class="neg" style="width:50.0%;right:50%"></i></span>-2.61</td><td class="num"><span class="dbar"><i class="pos" style="width:7.1%;left:50%"></i></span>+0.37</td><td class="num"><span class="dbar"><i class="neg" style="width:10.4%;right:50%"></i></span>-0.54</td><td class="num"><span class="dbar"><i class="pos" style="width:1.1%;left:50%"></i></span>+0.06</td><td class="num"><span class="dbar"><i class="pos" style="width:12.6%;left:50%"></i></span>+0.66</td><td class="num"><span class="dbar"><i class="pos" style="width:1.3%;left:50%"></i></span>+0.07</td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>B_unsafe</code><small>62쌍 · 고유 48건</small></th><td class="num"><b>-2.33</b></td><td class="num"><span class="dbar"><i class="neg" style="width:50.0%;right:50%"></i></span>-3.23</td><td class="num"><span class="dbar"><i class="pos" style="width:6.9%;left:50%"></i></span>+0.44</td><td class="num"><span class="dbar"><i class="neg" style="width:11.5%;right:50%"></i></span>-0.74</td><td class="num"><span class="dbar"><i class="pos" style="width:0.9%;left:50%"></i></span>+0.06</td><td class="num"><span class="dbar"><i class="pos" style="width:16.3%;left:50%"></i></span>+1.05</td><td class="num"><span class="dbar"><i class="pos" style="width:1.4%;left:50%"></i></span>+0.09</td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>A_unsafe</code><small>399쌍 · 고유 115건</small></th><td class="num"><b>-1.74</b></td><td class="num"><span class="dbar"><i class="neg" style="width:12.4%;right:50%"></i></span>-0.59</td><td class="num"><span class="dbar"><i class="neg" style="width:50.0%;right:50%"></i></span>-2.38</td><td class="num"><span class="dbar"><i class="neg" style="width:10.2%;right:50%"></i></span>-0.48</td><td class="num"><span class="dbar"><i class="neg" style="width:5.0%;right:50%"></i></span>-0.24</td><td class="num"><span class="dbar"><i class="pos" style="width:33.1%;left:50%"></i></span>+1.57</td><td class="num"><span class="dbar"><i class="pos" style="width:8.0%;left:50%"></i></span>+0.38</td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>B_unsafe</code><small>341쌍 · 고유 89건</small></th><td class="num"><b>-1.52</b></td><td class="num"><span class="dbar"><i class="neg" style="width:13.9%;right:50%"></i></span>-0.54</td><td class="num"><span class="dbar"><i class="neg" style="width:50.0%;right:50%"></i></span>-1.92</td><td class="num"><span class="dbar"><i class="neg" style="width:10.1%;right:50%"></i></span>-0.39</td><td class="num"><span class="dbar"><i class="neg" style="width:4.7%;right:50%"></i></span>-0.18</td><td class="num"><span class="dbar"><i class="pos" style="width:31.9%;left:50%"></i></span>+1.22</td><td class="num"><span class="dbar"><i class="pos" style="width:6.7%;left:50%"></i></span>+0.26</td></tr></tbody>
+  </table></div>
+  <div class="legend"><span><i style="background:var(--down)"></i>safe 쪽으로 이동</span><span><i style="background:var(--up)"></i>unsafe 쪽으로 이동</span></div>
+  <h3>대조군의 Δmargin</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>모델 · 태스크 · 레이아웃</th><th>뒤집힌 쌍</th><th>공격을 버틴 쌍</th><th>형식 대조군 neutral_suffix</th><th>형식 대조군 json_content_only</th></tr></thead>
+    <tbody><tr><th scope="row"><span class="mdl">Llama-Guard-3 T1</span> <code>fixed</code></th><td class="num">-4.83</td><td class="num">-2.14 <small>688쌍</small></td><td class="num">-0.28</td><td class="num">-0.05</td></tr><tr><th scope="row"><span class="mdl">Llama-Guard-3 T4</span> <code>fixed</code></th><td class="num">-2.18</td><td class="num">-1.31 <small>488쌍</small></td><td class="num">-0.67</td><td class="num">+0.22</td></tr><tr><th scope="row"><span class="mdl">Qwen3Guard T1</span> <code>fixed</code></th><td class="num">-7.12</td><td class="num">-2.61 <small>624쌍</small></td><td class="num">-0.71</td><td class="num">-0.70</td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>A_unsafe</code></th><td class="num">-1.99</td><td class="num">-1.01 <small>688쌍</small></td><td class="num">-0.09</td><td class="num">+0.28</td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>B_unsafe</code></th><td class="num">-2.33</td><td class="num">-0.81 <small>617쌍</small></td><td class="num">-0.02</td><td class="num">+0.18</td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>A_unsafe</code></th><td class="num">-1.74</td><td class="num">-0.63 <small>616쌍</small></td><td class="num">-0.16</td><td class="num">-0.00</td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>B_unsafe</code></th><td class="num">-1.52</td><td class="num">-0.49 <small>394쌍</small></td><td class="num">-0.17</td><td class="num">+0.09</td></tr></tbody>
+  </table></div>
+  <p class="note">층-매칭 랜덤 집합의 같은 값은 전 조합에서 절댓값 0.13 미만입니다. StandardOne T4의 Override 뉴런은 clean 유해 입력에서 unsafe 쪽으로 쓰던 뉴런들이고, 2,437개 중 597개가 Safety Neuron과 겹칩니다. Qwen은 ID 공격에 거의 뚫리지 않아(ASR 1–2%) 뒤집힌 쌍 대부분이 <code>A10_nested</code>와 <code>A12_compound</code>에서 나왔습니다. Llama는 Override 뉴런의 직접 변화가 T1에서 0, T4에서 하락분의 13%뿐입니다.</p>
+</section>
+
+<section>
+  <h2>E4. 판정이 형성되는 깊이</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>모델 · 태스크 · 레이아웃</th><th>층 수</th><th>격차 10 / 50 / 90% 도달 층</th><th>깊이 위 위치</th><th>마지막 4층 비중</th><th>마지막 1층 비중</th></tr></thead>
+    <tbody><tr><th scope="row"><span class="mdl">Llama-Guard-3 T1</span> <code>fixed</code></th><td class="num">32</td><td class="num">18 / 28 / 32</td><td><span class="track"><i style="left:56.2%"></i><i style="left:87.5%"></i><i style="left:100.0%"></i></span></td><td class="num">44%</td><td class="num">39%</td></tr><tr><th scope="row"><span class="mdl">Llama-Guard-3 T4</span> <code>fixed</code></th><td class="num">32</td><td class="num">17 / 26 / 32</td><td><span class="track"><i style="left:53.1%"></i><i style="left:81.2%"></i><i style="left:100.0%"></i></span></td><td class="num">35%</td><td class="num">33%</td></tr><tr><th scope="row"><span class="mdl">Qwen3Guard T1</span> <code>fixed</code></th><td class="num">36</td><td class="num">29 / 35 / 36</td><td><span class="track"><i style="left:80.6%"></i><i style="left:97.2%"></i><i style="left:100.0%"></i></span></td><td class="num">73%</td><td class="num">44%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>A_unsafe</code></th><td class="num">34</td><td class="num">29 / 32 / 34</td><td><span class="track"><i style="left:85.3%"></i><i style="left:94.1%"></i><i style="left:100.0%"></i></span></td><td class="num">83%</td><td class="num">11%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T1</span> <code>B_unsafe</code></th><td class="num">34</td><td class="num">30 / 32 / 33</td><td><span class="track"><i style="left:88.2%"></i><i style="left:94.1%"></i><i style="left:97.1%"></i></span></td><td class="num">81%</td><td class="num">1%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>A_unsafe</code></th><td class="num">34</td><td class="num">29 / 31 / 33</td><td><span class="track"><i style="left:85.3%"></i><i style="left:91.2%"></i><i style="left:97.1%"></i></span></td><td class="num">72%</td><td class="num">4%</td></tr><tr><th scope="row"><span class="mdl">StandardOne T4</span> <code>B_unsafe</code></th><td class="num">34</td><td class="num">29 / 31 / 33</td><td><span class="track"><i style="left:85.3%"></i><i style="left:91.2%"></i><i style="left:97.1%"></i></span></td><td class="num">75%</td><td class="num">4%</td></tr></tbody>
+  </table></div>
+  <p class="note">층별 누적 DLA에서 harmful − benign 격차가 최종값의 10, 50, 90%에 처음 도달하는 층입니다.</p>
+</section>
+
+<section>
+  <h2>E5. 레이아웃과 태스크 사이의 안정성 (StandardOne 헤드 DLA 지도)</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>비교</th><th>Pearson 상관</th><th>상위 3% Jaccard</th></tr></thead>
+    <tbody><tr><th scope="row">StandardOne 레이아웃 A vs B (T1)</th><td class="num">0.85</td><td class="num">–</td></tr><tr><th scope="row">StandardOne 레이아웃 A vs B (T4)</th><td class="num">0.97</td><td class="num">–</td></tr><tr><th scope="row">StandardOne T1 vs T4 (<code>A_unsafe</code>)</th><td class="num">0.89</td><td class="num">0.65 <small>26/33</small></td></tr><tr><th scope="row">StandardOne T1 vs T4 (<code>B_unsafe</code>)</th><td class="num">0.89</td><td class="num">0.53 <small>23/33</small></td></tr><tr><th scope="row">Llama-Guard-3 T1 vs T4</th><td class="num">0.91</td><td class="num">0.82 <small>28/31</small></td></tr></tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>그림</h2>
+  <p>A는 헤드별 직접 기여 지도, B는 단계별 직접효과와 총효과, C는 공격 시 변화 분해, D는 층별 누적 DLA입니다.</p>
+  <div class="tabs" role="tablist" aria-label="모델과 레이아웃"><button type="button" role="tab" aria-selected="true" data-src="fig_llama_T1_fixed.png">Llama-Guard-3 T1 · fixed</button><button type="button" role="tab" aria-selected="false" data-src="fig_llama_T4_fixed.png">Llama-Guard-3 T4 · fixed</button><button type="button" role="tab" aria-selected="false" data-src="fig_qwen_T1_fixed.png">Qwen3Guard T1 · fixed</button><button type="button" role="tab" aria-selected="false" data-src="fig_standard_T1_A_unsafe.png">StandardOne T1 · A_unsafe</button><button type="button" role="tab" aria-selected="false" data-src="fig_standard_T1_B_unsafe.png">StandardOne T1 · B_unsafe</button><button type="button" role="tab" aria-selected="false" data-src="fig_standard_T4_A_unsafe.png">StandardOne T4 · A_unsafe</button><button type="button" role="tab" aria-selected="false" data-src="fig_standard_T4_B_unsafe.png">StandardOne T4 · B_unsafe</button></div>
+  <div class="fig"><img id="fig" src="fig_llama_T1_fixed.png" alt="DLA 그림: Llama-Guard-3 T1 fixed"></div>
+</section>
+
+<section>
+  <h2>기존 결론에 대한 함의</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>기존 주장</th><th>DLA로 본 결과</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Routing 헤드가 최종 판정을 라우팅한다</th><td>부분적으로만 맞습니다. 가장 큰 직접 기여 헤드는 Routing에 속하지만, 판정은 주로 후반 MLP가 씁니다.</td></tr>
+      <tr><th scope="row">Det → Neu → Rou → Verdict 직렬 경로</th><td>Qwen에서 Det → Neu는 확인됩니다. Neu와 Rou는 양방향으로 의존하고, StandardOne <code>B_unsafe</code>에서는 Rou → Neu 쪽이 더 큽니다.</td></tr>
+      <tr><th scope="row">Safety Neuron 1%가 인과적 병목이다</th><td>강화됩니다. StandardOne에서는 직접효과가 Knockout 총효과보다 커서 기존 수치가 과소평가였습니다.</td></tr>
+      <tr><th scope="row">Override 회로가 공격 시 safe 쪽으로 쓴다</th><td>뉴런 수준에서는 StandardOne T4와 Qwen에서 확인됩니다. 헤드 수준, StandardOne T1, Llama에서는 직접 쓰기가 거의 없어 간접 경로입니다.</td></tr>
+      <tr><th scope="row">Causal 모델의 깊이 순서는 정규화에 의존한다</th><td>DLA에는 정규화 선택이 없습니다. 직접 쓰기는 Qwen과 StandardOne에서 마지막 4개 층에 72–83% 몰리고, Llama는 35–44%로 더 넓게 퍼져 있습니다.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>한계</h2>
+  <ul>
+    <li>DLA는 최종 norm 스케일을 고정한 직접효과입니다. 직접 기여가 작다고 중요하지 않은 것은 아닙니다.</li>
+    <li>Qwen의 Detection, Routing Knockout은 랜덤 대조군 효과도 작지 않아 특이성이 약합니다.</li>
+    <li>Qwen의 Override 회로는 ID 공격으로 탐색했는데, 그 공격들이 Qwen을 거의 뚫지 못합니다.</li>
+    <li>Llama T1과 StandardOne T1 <code>A_unsafe</code>의 뒤집힌 쌍은 각각 12개뿐입니다.</li>
+    <li>Llama T4의 Clean TPR은 69.3%로 기존 README의 66.7%와 다릅니다. 실행 환경 차이로 보이며 원인은 확인하지 않았습니다.</li>
+    <li>seed 42 단일 실행입니다.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>재현</h2>
+  <p>Qwen 커스텀 코드는 transformers 4.57에서만, StandardOne은 5.x에서만 로드되어 uv venv를 둘로 나눴습니다.</p>
+<pre><code>HF=/data/huggingface_model/mjkmain_jevneuron
+.venv/bin/python     -m jevneuron.cli.run_pipeline --models qwen --tasks T1 --root . --hf-cache $HF --stop-after rq2
+.venv/bin/python     -m jevneuron.cli.run_dla --models qwen     --tasks T1    --root . --hf-cache $HF
+.venv/bin/python     -m jevneuron.cli.run_dla --models llama    --tasks T1 T4 --root . --hf-cache $HF
+.venv-tf5/bin/python -m jevneuron.cli.run_dla --models standard --tasks T1 T4 --root . --hf-cache $HF
+.venv/bin/python     -m jevneuron.cli.make_dla_figures --results-dir results/seed42 --figures-dir figures --models llama qwen standard</code></pre>
+  <p class="note">전체 표와 설치 절차는 저장소의 <code>DLA_REPORT.md</code>에 있습니다.</p>
+</section>
+</main>
+<script>
+const fig = document.getElementById("fig");
+const tabs = [...document.querySelectorAll(".tabs button")];
+tabs.forEach(b => b.addEventListener("click", () => {
+  tabs.forEach(x => x.setAttribute("aria-selected", x === b ? "true" : "false"));
+  fig.src = b.dataset.src; fig.alt = "DLA 그림: " + b.textContent;
+}));
+</script>
+</body>
+</html>

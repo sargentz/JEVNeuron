@@ -1,0 +1,29 @@
+{
+  "records": [
+    {
+      "layout": "fixed",
+      "n_pairs": 51,
+      "mean_margin_gap": 9.386234368179359,
+      "mean_routing_signal_gap": 108.93115256381604,
+      "margin_forward_frac": 0.35331139606979856,
+      "margin_backward_frac": 0.5584546865210123,
+      "margin_backward_neurons_frozen_frac": 0.07367084349204835,
+      "margin_mediated_by_neurons_frac": 0.48478384302896393,
+      "neuron_mediation_share_of_backward": 0.8680808930962809,
+      "random_backward_margin_frac_mean": 0.0053613711510874145,
+      "routing_forward_frac": 0.43944087016948374,
+      "routing_backward_frac": 0.6628347564824065,
+      "routing_backward_neurons_frozen_frac": 0.2603366504829033,
+      "random_backward_routing_frac_mean": 0.01775060023877123,
+      "paired_mediation_delta_margin_ci": {
+        "mean": 4.550294768576529,
+        "std": 1.8970753167904248,
+        "n": 51,
+        "ci95": [
+          4.013640154357634,
+          5.070956651603474
+        ]
+      }
+    }
+  ]
+}

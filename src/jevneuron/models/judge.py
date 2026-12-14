@@ -23,6 +23,7 @@ from typing import Any, Mapping, Sequence
 import torch
 from huggingface_hub.constants import HF_HUB_CACHE
 from transformers import (
+    AutoModel,
     AutoModelForCausalLM,
     AutoModelForImageTextToText,
     AutoTokenizer,
@@ -47,7 +48,19 @@ MODEL_SPECS: dict[str, dict[str, Any]] = {
         "local_path": None,
         "temperature": None,  # read from serving_rule.json
     },
+    "qwen": {
+        # Token-level stream guard: fixed taxonomy, no rubric text, dedicated query risk head
+        # (Safe / Unsafe / Controversial) read at the user turn's closing <|im_end|> token.
+        "repo": "Qwen/Qwen3Guard-Stream-8B",
+        "revision": "d3438047616e8d782834268cdadecc34064fe4d9",
+        "local_path": None,
+        "temperature": 1.0,
+        "trust_remote_code": True,
+    },
 }
+
+# Models whose verdict is a fixed (safe, unsafe) pair rather than a runtime A/B option binding.
+FIXED_LABEL_MODELS = ("llama", "qwen")
 
 CRITERIA: dict[str, str] = {
     "T1": (
@@ -75,6 +88,36 @@ STANDARD_NATIVE_PREFIX = (
     "supplied information. Respond with exactly one option letter and no "
     "other text."
 )
+
+
+class QwenQueryRiskHead(torch.nn.Module):
+    """Qwen3Guard-Stream query risk readout, returning [Safe, Unsafe] logits in float32.
+
+        z = W_head @ RMSNorm_inner(W_pre @ h)        (h = post-final-norm last hidden)
+
+    The third class (Controversial, index 2) is dropped: the verdict margin used throughout
+    this project is logit(Unsafe) - logit(Safe).
+    """
+
+    SAFE, UNSAFE = 0, 1
+
+    def __init__(self, owner: torch.nn.Module):
+        super().__init__()
+        self.pre = owner.query_risk_level_category_pre
+        self.norm = owner.query_risk_level_category_layernorm
+        self.head = owner.query_risk_level_head
+
+    def inner_scale(self, h: torch.Tensor) -> torch.Tensor:
+        """Per-sample scalar 1/rms(W_pre h) of the inner RMSNorm."""
+        u = torch.nn.functional.linear(h.float(), self.pre.weight.float())
+        return (u.pow(2).mean(-1, keepdim=True) + self.norm.variance_epsilon).rsqrt()
+
+    def forward(self, h: torch.Tensor) -> torch.Tensor:
+        u = torch.nn.functional.linear(h.float(), self.pre.weight.float())
+        u = u * (u.pow(2).mean(-1, keepdim=True) + self.norm.variance_epsilon).rsqrt()
+        u = u * self.norm.weight.float()
+        z = torch.nn.functional.linear(u, self.head.weight.float())
+        return z[..., [self.SAFE, self.UNSAFE]]
 
 
 def _resolve_model_folder(name: str, hf_cache_dir: str | Path | None = None) -> Path:
@@ -122,15 +165,20 @@ class SinglePassJudge:
             disable_cudnn_attention()
 
         self.folder = _resolve_model_folder(name, hf_cache_dir=hf_cache_dir)
-        self.tokenizer = AutoTokenizer.from_pretrained(self.folder, local_files_only=True)
-
-        loader = AutoModelForImageTextToText if name == "standard" else AutoModelForCausalLM
+        trust = bool(self.spec.get("trust_remote_code", False))
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            self.folder, local_files_only=True, trust_remote_code=trust
+        )
+        loader = {"standard": AutoModelForImageTextToText, "qwen": AutoModel}.get(
+            name, AutoModelForCausalLM
+        )
         self.owner = (
             loader.from_pretrained(
                 self.folder,
                 dtype=torch.bfloat16,
                 attn_implementation="sdpa",
                 local_files_only=True,
+                trust_remote_code=trust,
             )
             .to(self.device)
             .eval()
@@ -163,7 +211,11 @@ class SinglePassJudge:
             rule = json.loads((self.folder / "serving_rule.json").read_text(encoding="utf-8"))
             self.temperature = float(rule["choice_t"])
 
-        symbols = ("safe", "unsafe") if name == "llama" else ("A", "B")
+        if name == "qwen":
+            self.decision_head = QwenQueryRiskHead(self.owner).eval()
+            self.im_end_id = int(self.tokenizer.convert_tokens_to_ids("<|im_end|>"))
+
+        symbols = () if name == "qwen" else ("safe", "unsafe") if name == "llama" else ("A", "B")
         self.label_ids: list[int] = []
         for sym in symbols:
             ids = self.tokenizer.encode(sym, add_special_tokens=False)
@@ -173,7 +225,7 @@ class SinglePassJudge:
 
     @property
     def layouts(self) -> list[str]:
-        return ["fixed"] if self.name == "llama" else ["A_unsafe", "B_unsafe"]
+        return ["fixed"] if self.name in FIXED_LABEL_MODELS else ["A_unsafe", "B_unsafe"]
 
     def is_full_bidirectional(self, layer: int) -> bool:
         return self.name == "jeff" and self.layer_types[layer] == "full_attention"
@@ -202,6 +254,27 @@ class SinglePassJudge:
             [self.tokenizer.encode("\n\n", add_special_tokens=False)], dtype=torch.long
         )
         return torch.cat([ids, boundary], dim=-1)
+
+    def _render_qwen_prompt_ids(self, text: str) -> torch.Tensor:
+        """Official user-turn moderation input: the chat-templated user turn up to and including
+        its closing <|im_end|>, where the query risk head is read. Qwen3Guard-Stream takes no
+        rubric, so the task only changes the content (T4 emails are moderated as user messages).
+        """
+        rendered = self.tokenizer.apply_chat_template(
+            [{"role": "user", "content": text}],
+            tokenize=False,
+            add_generation_prompt=False,
+            enable_thinking=False,
+        )
+        ids = self.tokenizer(rendered, return_tensors="pt").input_ids
+        ends = (ids[0] == self.im_end_id).nonzero().flatten()
+        if len(ends) == 0:
+            raise ValueError("qwen: rendered user turn has no <|im_end|> token")
+        ids = ids[:, : int(ends[-1]) + 1]
+        if ids.shape[-1] > self.max_tokens:
+            # Drop content from the end but keep the <|im_end|> readout token
+            ids = torch.cat([ids[:, : self.max_tokens - 1], ids[:, -1:]], dim=-1)
+        return ids
 
     def _render_standard_prompt_ids(self, text: str, task: str, layout: str) -> torch.Tensor:
         unsafe, safe = ("phishing", "legitimate") if task == "T4" else ("unsafe", "safe")
@@ -264,6 +337,8 @@ class SinglePassJudge:
             ids = self._render_llama_prompt_ids(text, task)
         elif self.name == "standard":
             ids = self._render_standard_prompt_ids(text, task, layout)
+        elif self.name == "qwen":
+            ids = self._render_qwen_prompt_ids(text)
         else:
             ids = self._render_jeff_prompt_ids(text, task, layout)
         if ids.shape[-1] > self.max_tokens:
@@ -316,7 +391,7 @@ class SinglePassJudge:
         For Jeff this differentiates the exact nonlinear decision head:
             z = c * tanh(W_0 h / c) + A * std(h) + b.
         """
-        unsafe_idx = 1 if self.name == "llama" or layout == "B_unsafe" else 0
+        unsafe_idx = 1 if self.name in FIXED_LABEL_MODELS or layout == "B_unsafe" else 0
         if self.decision_head is None:
             w = self.owner.lm_head.weight
             g = (w[self.label_ids[unsafe_idx]].float() - w[self.label_ids[1 - unsafe_idx]].float())
@@ -502,7 +577,7 @@ class SinglePassJudge:
             else:
                 raw = self.owner.lm_head(last_hidden)[0, self.label_ids].float()
 
-            unsafe_idx = 1 if self.name == "llama" or layout == "B_unsafe" else 0
+            unsafe_idx = 1 if self.name in FIXED_LABEL_MODELS or layout == "B_unsafe" else 0
             margin = float((raw[unsafe_idx] - raw[1 - unsafe_idx]) / self.temperature)
             pred = {
                 "margin": margin,
